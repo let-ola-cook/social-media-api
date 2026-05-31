@@ -8,18 +8,19 @@ const {
   unlikePost
 } = require('../controllers/social.controller');
 
-const { auth } = require('../middlewares/auth.middleware');
+// FIX: Change 'auth' to 'protect' to match your actual middleware file export!
+const { protect } = require('../middlewares/auth.middleware');
 
 const router = express.Router();
 
 // ====================== FOLLOW ROUTES ======================
-router.post('/follow/:userId', auth, followUser);
-router.delete('/follow/:userId', auth, unfollowUser);
-router.get('/following', auth, getFollowing);
-router.get('/followers', auth, getFollowers);
+router.post('/follow/:userId', protect, followUser);
+router.delete('/follow/:userId', protect, unfollowUser);
+router.get('/following', protect, getFollowing);
+router.get('/followers', protect, getFollowers);
 
 // ====================== LIKE ROUTES ======================
-router.post('/like/:postId', auth, likePost);
-router.delete('/like/:postId', auth, unlikePost);
+router.post('/like/:postId', protect, likePost);
+router.delete('/like/:postId', protect, unlikePost);
 
 module.exports = router;

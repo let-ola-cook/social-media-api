@@ -11,7 +11,6 @@ const ApiError = require('./utils/ApiError');
 const authRoutes = require('./routes/auth.routes');
 const postRoutes = require('./routes/post.routes');
 const socialRoutes = require('./routes/social.routes');
-const userRoutes = require('./routes/user.routes');
 
 const app = express();
 
@@ -25,7 +24,6 @@ app.use(morgan('dev'));
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/posts', postRoutes);
 app.use('/api/v1/social', socialRoutes);
-app.use('/api/v1/users', userRoutes);
 
 app.get('/health', (req, res) => {
   res.json({ status: 'OK', time: new Date().toISOString() });
@@ -33,12 +31,23 @@ app.get('/health', (req, res) => {
 
 // ====================== GLOBAL ERROR HANDLER ======================
 app.use((err, req, res, next) => {
+  // Handle Custom API Errors
   if (err instanceof ApiError) {
     return res.status(err.statusCode).json({
       success: false,
       message: err.message
     });
   }
+
+  if (err.name === 'ValidationError') {
+    const messages = Object.values(err.errors).map(val => val.message);
+    return res.status(400).json({
+      success: false,
+      message: 'Validation Error',
+      errors: messages
+    });
+  }
+
   console.error(err);
   res.status(500).json({ success: false, message: 'Internal Server Error' });
 });
@@ -52,7 +61,9 @@ const startServer = async () => {
   });
 };
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
 
 // Export app for testing
-module.exports = app; // 
+module.exports = app;

@@ -28,7 +28,7 @@ const register = asyncHandler(async (req, res) => {
 
   const token = jwt.sign(
     { id: user._id }, 
-    process.env.JWT_SECRET, 
+    process.env.JWT_SECRET || 'test-secret', 
     { expiresIn: process.env.JWT_EXPIRES_IN || '1h' }
   );
 
@@ -61,7 +61,7 @@ const login = asyncHandler(async (req, res) => {
 
   const token = jwt.sign(
     { id: user._id }, 
-    process.env.JWT_SECRET, 
+    process.env.JWT_SECRET || 'test-secret', 
     { expiresIn: process.env.JWT_EXPIRES_IN || '1h' }
   );
 

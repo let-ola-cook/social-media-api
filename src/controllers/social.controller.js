@@ -1,33 +1,41 @@
-const Follow = require('../models/Follow');
-const Like = require('../models/Like');
 const Post = require('../models/Post');
+const User = require('../models/User'); // Required to check if users exist
 const ApiError = require('../utils/ApiError');
 const asyncHandler = require('../utils/asyncHandler');
 
 /**
- * Follow a user
+ * =========================================================================
+ * FOLLOW LOGIC
+ * =========================================================================
  */
+
+// @desc    Follow a user
+// @route   POST /api/v1/social/follow/:userId
+// @access  Private
 const followUser = asyncHandler(async (req, res) => {
   const { userId } = req.params;
+  const currentUserId = req.user.id; // Adjusted to match req.user.id from middleware
 
-  if (userId === req.user._id.toString()) {
+  // Requirement: "Users should not be able to follow themselves"
+  if (userId === currentUserId) {
     throw new ApiError(400, "You cannot follow yourself");
   }
 
-  // Check if already following
-  const existingFollow = await Follow.findOne({
-    follower_id: req.user._id,
-    following_id: userId
-  });
+  const targetUser = await User.findById(userId);
+  if (!targetUser) {
+    throw new ApiError(404, "User you are trying to follow does not exist");
+  }
 
-  if (existingFollow) {
+  const currentUser = await User.findById(currentUserId);
+
+  // Requirement: "Users should not be able to follow the same user more than once"
+  if (currentUser.following.includes(userId)) {
     throw new ApiError(400, "You are already following this user");
   }
 
-  await Follow.create({
-    follower_id: req.user._id,
-    following_id: userId
-  });
+  // Atomically update both users' records
+  await User.findByIdAndUpdate(currentUserId, { $push: { following: userId } });
+  await User.findByIdAndUpdate(userId, { $push: { followers: currentUserId } });
 
   res.json({
     success: true,
@@ -35,20 +43,22 @@ const followUser = asyncHandler(async (req, res) => {
   });
 });
 
-/**
- * Unfollow a user
- */
+// @desc    Unfollow a user
+// @route   DELETE /api/v1/social/follow/:userId
+// @access  Private
 const unfollowUser = asyncHandler(async (req, res) => {
   const { userId } = req.params;
+  const currentUserId = req.user.id;
 
-  const result = await Follow.findOneAndDelete({
-    follower_id: req.user._id,
-    following_id: userId
-  });
+  const currentUser = await User.findById(currentUserId);
 
-  if (!result) {
+  if (!currentUser.following.includes(userId)) {
     throw new ApiError(400, "You are not following this user");
   }
+
+  // Atomically pull records out of arrays
+  await User.findByIdAndUpdate(currentUserId, { $pull: { following: userId } });
+  await User.findByIdAndUpdate(userId, { $pull: { followers: currentUserId } });
 
   res.json({
     success: true,
@@ -56,61 +66,55 @@ const unfollowUser = asyncHandler(async (req, res) => {
   });
 });
 
-/**
- * Get users I am following
- */
+// @desc    Get a list of users they follow
+// @route   GET /api/v1/social/following
+// @access  Private
 const getFollowing = asyncHandler(async (req, res) => {
-  const following = await Follow.find({ follower_id: req.user._id })
-    .populate('following_id', 'first_name last_name username')
-    .sort('-createdAt');
-
+  const user = await User.findById(req.user.id).populate('following', 'first_name last_name username email');
+  
   res.json({
     success: true,
-    data: following.map(item => item.following_id)
+    count: user.following.length,
+    data: user.following
   });
 });
 
-/**
- * Get users following me
- */
+// @desc    Get a list of users following them
+// @route   GET /api/v1/social/followers
+// @access  Private
 const getFollowers = asyncHandler(async (req, res) => {
-  const followers = await Follow.find({ following_id: req.user._id })
-    .populate('follower_id', 'first_name last_name username')
-    .sort('-createdAt');
-
+  const user = await User.findById(req.user.id).populate('followers', 'first_name last_name username email');
+  
   res.json({
     success: true,
-    data: followers.map(item => item.follower_id)
+    count: user.followers.length,
+    data: user.followers
   });
 });
 
 /**
- * Like a post
+ * =========================================================================
+ * LIKE LOGIC (Direct Schema Virtual-Friendly Array Management)
+ * =========================================================================
  */
+
+// @desc    Like a post
+// @route   POST /api/v1/social/like/:postId
+// @access  Private
 const likePost = asyncHandler(async (req, res) => {
   const { postId } = req.params;
+  const currentUserId = req.user.id;
 
-  // Check if post exists
   const post = await Post.findById(postId);
   if (!post) throw new ApiError(404, "Post not found");
 
-  // Check if already liked
-  const existingLike = await Like.findOne({
-    user_id: req.user._id,
-    post_id: postId
-  });
-
-  if (existingLike) {
+  // Requirement: "A user should not be able to like the same post more than once"
+  if (post.likes.includes(currentUserId)) {
     throw new ApiError(400, "You have already liked this post");
   }
 
-  // Create like and increment count (Atomic operation)
-  await Like.create({
-    user_id: req.user._id,
-    post_id: postId
-  });
-
-  await Post.findByIdAndUpdate(postId, { $inc: { like_count: 1 } });
+  // Add user to the likes array
+  await Post.findByIdAndUpdate(postId, { $push: { likes: currentUserId } });
 
   res.json({
     success: true,
@@ -118,23 +122,22 @@ const likePost = asyncHandler(async (req, res) => {
   });
 });
 
-/**
- * Unlike a post
- */
+// @desc    Unlike a post
+// @route   DELETE /api/v1/social/like/:postId
+// @access  Private
 const unlikePost = asyncHandler(async (req, res) => {
   const { postId } = req.params;
+  const currentUserId = req.user.id;
 
-  const like = await Like.findOneAndDelete({
-    user_id: req.user._id,
-    post_id: postId
-  });
+  const post = await Post.findById(postId);
+  if (!post) throw new ApiError(404, "Post not found");
 
-  if (!like) {
-    throw new ApiError(400, "You have not liked this post");
+  if (!post.likes.includes(currentUserId)) {
+    throw new ApiError(400, "You have not liked this post yet");
   }
 
-  // Decrement like count
-  await Post.findByIdAndUpdate(postId, { $inc: { like_count: -1 } });
+  // Remove user from the likes array
+  await Post.findByIdAndUpdate(postId, { $pull: { likes: currentUserId } });
 
   res.json({
     success: true,

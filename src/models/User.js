@@ -37,13 +37,16 @@ const userSchema = new mongoose.Schema({
 }, {
     timestamps: true
 });
-
 // Hash password before saving
-userSchema.pre('save', async function (next) {
-    if (!this.isModified('password')) return next();
+userSchema.pre('save', async function () {
+    if (!this.isModified('password')) {
+        return; // Simply return to skip, don't call next()
+    }
+    
+    // The hashing itself can throw errors, Mongoose catches them automatically in async functions
     this.password = await bcrypt.hash(this.password, 10);
-    next();
 });
+
 
 // Method to compare password during login
 userSchema.methods.comparePassword = async function (candidatePassword) {

@@ -1,27 +1,15 @@
 const express = require('express');
-const { 
-  createPost, 
-  updatePost, 
-  publishPost, 
-  deletePost, 
-  getPublishedPosts, 
-  getPostById, 
-  getMyPosts 
-} = require('../controllers/post.controller');
-
-const { auth, optionalAuth } = require('../middlewares/auth.middleware');
-
 const router = express.Router();
+const { createPost, getAllPosts, getSinglePost, updatePost, deletePost } = require('../controllers/post.controller');
+const { protect, optionalProtect } = require('../middlewares/auth.middleware');
 
-// ====================== AUTHENTICATED ROUTES ======================
-router.post('/', auth, createPost);                    // Create post
-router.put('/:id', auth, updatePost);                 // Update post
-router.patch('/:id/publish', auth, publishPost);      // Publish post
-router.delete('/:id', auth, deletePost);              // Delete post
-router.get('/me', auth, getMyPosts);                  // Get my posts
+// Public or Optionally Protected paths
+router.get('/', optionalProtect, getAllPosts);
+router.get('/:id', optionalProtect, getSinglePost);
 
-// ====================== PUBLIC ROUTES ======================
-router.get('/', optionalAuth, getPublishedPosts);     // Get all published posts
-router.get('/:id', optionalAuth, getPostById);        // Get single post
+// Strictly Protected paths
+router.post('/', protect, createPost);
+router.put('/:id', protect, updatePost);
+router.delete('/:id', protect, deletePost);
 
 module.exports = router;

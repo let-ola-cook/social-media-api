@@ -1,176 +1,121 @@
 const Post = require('../models/Post');
 const ApiError = require('../utils/ApiError');
-const asyncHandler = require('../utils/asyncHandler');
 
-/**
- * Create a new post (defaults to draft)
- */
-const createPost = asyncHandler(async (req, res) => {
-  const { title, content, tags } = req.body;
+// 1. Create Post (Starts as draft)
+exports.createPost = async (req, res, next) => {
+  try {
+    const { title, content, tags } = req.body;
 
-  const post = await Post.create({
-    title,
-    content,
-    author: req.user._id,
-    tags: tags || [],
-    state: 'draft'
-  });
+    const post = await Post.create({
+      title,
+      content,
+      tags: tags || [],
+      author: req.user.id // Linked to logged-in user
+    });
 
-  res.status(201).json({
-    success: true,
-    message: "Post created successfully",
-    data: post
-  });
-});
-
-/**
- * Update post (only owner can edit)
- */
-const updatePost = asyncHandler(async (req, res) => {
-  const post = await Post.findOne({ _id: req.params.id, author: req.user._id });
-
-  if (!post) throw new ApiError(404, "Post not found or you don't have permission");
-
-  Object.assign(post, req.body);
-  await post.save();
-
-  res.json({
-    success: true,
-    message: "Post updated successfully",
-    data: post
-  });
-});
-
-/**
- * Publish a post (change state to published)
- */
-const publishPost = asyncHandler(async (req, res) => {
-  const post = await Post.findOne({ _id: req.params.id, author: req.user._id });
-
-  if (!post) throw new ApiError(404, "Post not found or you don't have permission");
-
-  post.state = 'published';
-  await post.save();
-
-  res.json({
-    success: true,
-    message: "Post published successfully",
-    data: post
-  });
-});
-
-/**
- * Delete post (only owner)
- */
-const deletePost = asyncHandler(async (req, res) => {
-  const post = await Post.findOneAndDelete({ _id: req.params.id, author: req.user._id });
-
-  if (!post) throw new ApiError(404, "Post not found or you don't have permission");
-
-  res.json({
-    success: true,
-    message: "Post deleted successfully"
-  });
-});
-
-/**
- * Get all published posts (Public + Optional Auth)
- * Supports: Pagination, Search, Filter, Sort
- */
-const getPublishedPosts = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, search, tag, sort = '-createdAt' } = req.query;
-
-  const query = { state: 'published' };
-
-  // Search logic
-  if (search) {
-    query.$or = [
-      { title: { $regex: search, $options: 'i' } },
-      { content: { $regex: search, $options: 'i' } },
-      { tags: { $regex: search, $options: 'i' } }
-    ];
+    res.status(201).json({ success: true, data: post });
+  } catch (err) {
+    next(err);
   }
+};
 
-  // Filter by tag
-  if (tag) {
-    query.tags = tag;
+// 2. Get All Published Posts (Public, Paginated, Searchable, Sortable)
+exports.getAllPosts = async (req, res, next) => {
+  try {
+    const { state, author, title, tags, sort, page = 1, limit = 20 } = req.query;
+    
+    // Base query: Public users can only see published posts
+    let queryObj = { state: 'published' };
+
+    // Filtering & Searching
+    if (state && req.user) queryObj.state = state; // Logged-in users can filter by state
+    if (author) queryObj.author = author;
+    if (title) queryObj.title = { $regex: title, $options: 'i' };
+    if (tags) queryObj.tags = { $in: tags.split(',') };
+
+    // Building the Search Execution
+    let query = Post.find(queryObj).populate('author', 'username first_name last_name');
+
+    // Sorting options (like_count, comment_count, timestamp)
+    if (sort) {
+      const sortBy = sort.split(',').join(' ');
+      query = query.sort(sortBy);
+    } else {
+      query = query.sort('-createdAt'); // Default: Newest first
+    }
+
+    // Pagination math
+    const pageNum = parseInt(page, 10);
+    const limitNum = parseInt(limit, 10);
+    const skip = (pageNum - 1) * limitNum;
+
+    query = query.skip(skip).limit(limitNum);
+    const posts = await query;
+
+    res.status(200).json({
+      success: true,
+      page: pageNum,
+      count: posts.length,
+      data: posts
+    });
+  } catch (err) {
+    next(err);
   }
+};
 
-  // Pagination
-  const skip = (page - 1) * limit;
-
-  const posts = await Post.find(query)
-    .populate('author', 'first_name last_name username')
-    .sort(sort)
-    .skip(skip)
-    .limit(parseInt(limit))
-    .lean();
-
-  const total = await Post.countDocuments(query);
-
-  res.json({
-    success: true,
-    data: posts,
-    pagination: {
-      total,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      pages: Math.ceil(total / limit)
+// 3. Get Single Post
+exports.getSinglePost = async (req, res, next) => {
+  try {
+    const post = await Post.findById(req.params.id).populate('author', 'username first_name last_name');
+    
+    if (!post) throw new ApiError(404, 'Post not found');
+    
+    // Privacy protection check
+    if (post.state === 'draft' && (!req.user || req.user.id !== post.author._id.toString())) {
+      throw new ApiError(403, 'Unauthorized to view this draft');
     }
-  });
-});
 
-/**
- * Get single post (Public)
- */
-const getPostById = asyncHandler(async (req, res) => {
-  const post = await Post.findById(req.params.id)
-    .populate('author', 'first_name last_name username');
+    res.status(200).json({ success: true, data: post });
+  } catch (err) {
+    next(err);
+  }
+};
 
-  if (!post) throw new ApiError(404, "Post not found");
+// 4. Update / Edit / Publish Post
+exports.updatePost = async (req, res, next) => {
+  try {
+    let post = await Post.findById(req.params.id);
+    if (!post) throw new ApiError(404, 'Post not found');
 
-  res.json({
-    success: true,
-    data: post
-  });
-});
-
-/**
- * Get my own posts (with filter by state)
- */
-const getMyPosts = asyncHandler(async (req, res) => {
-  const { state, page = 1, limit = 20 } = req.query;
-
-  const query = { author: req.user._id };
-  if (state) query.state = state;
-
-  const skip = (page - 1) * limit;
-
-  const posts = await Post.find(query)
-    .sort('-createdAt')
-    .skip(skip)
-    .limit(parseInt(limit));
-
-  const total = await Post.countDocuments(query);
-
-  res.json({
-    success: true,
-    data: posts,
-    pagination: {
-      total,
-      page: parseInt(page),
-      limit: parseInt(limit),
-      pages: Math.ceil(total / limit)
+    // Ensure only the owner can modify it
+    if (post.author.toString() !== req.user.id) {
+      throw new ApiError(403, 'You are not the owner of this post');
     }
-  });
-});
 
-module.exports = {
-  createPost,
-  updatePost,
-  publishPost,
-  deletePost,
-  getPublishedPosts,
-  getPostById,
-  getMyPosts
+    post = await Post.findByIdAndUpdate(req.params.id, req.body, {
+      new: true,
+      runValidators: true
+    });
+
+    res.status(200).json({ success: true, data: post });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// 5. Delete Post
+exports.deletePost = async (req, res, next) => {
+  try {
+    const post = await Post.findById(req.params.id);
+    if (!post) throw new ApiError(404, 'Post not found');
+
+    if (post.author.toString() !== req.user.id) {
+      throw new ApiError(403, 'You are not the owner of this post');
+    }
+
+    await post.deleteOne();
+    res.status(200).json({ success: true, message: 'Post removed successfully' });
+  } catch (err) {
+    next(err);
+  }
 };

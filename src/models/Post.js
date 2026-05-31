@@ -1,48 +1,61 @@
 const mongoose = require('mongoose');
 
-/**
- * Post Model
- * Main content model with indexing for better performance
- */
-const postSchema = new mongoose.Schema({
+const PostSchema = new mongoose.Schema(
+  {
     title: {
-        type: String,
-        required: true,
-        trim: true
+      type: String,
+      required: [true, 'Post title is required'],
+      trim: true
     },
     content: {
-        type: String,
-        required: true
+      type: String,
+      required: [true, 'Post content is required'],
+      trim: true
     },
     author: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'User',
-        required: true
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true
     },
-    tags: [{
+    state: {
+      type: String,
+      enum: ['draft', 'published'],
+      default: 'draft' // Requirement: "When a post is created, it is in draft state"
+    },
+    tags: [
+      {
         type: String,
         trim: true
-    }],
-    state: {
-        type: String,
-        enum: ['draft', 'published'],
-        default: 'draft'
-    },
-    like_count: {
-        type: Number,
-        default: 0
-    },
-    comment_count: {
-        type: Number,
-        default: 0
-    }
-}, {
-    timestamps: true
+      }
+    ],
+    likes: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+      }
+    ],
+    comments: [
+      {
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        text: { type: String, required: true },
+        createdAt: { type: Date, default: Date.now }
+      }
+    ]
+  },
+  { 
+    timestamps: true,
+    toJSON: { virtuals: true },
+    toObject: { virtuals: true }
+  }
+);
+
+// Virtual properties to automatically calculate counts for the requirements
+PostSchema.virtual('like_count').get(function () {
+  return this.likes.length;
 });
 
-// Important Indexes for Performance
-postSchema.index({ state: 1, createdAt: -1 });           // For fetching published posts
-postSchema.index({ author: 1, state: 1 });               // For user's own posts
-postSchema.index({ title: 'text', content: 'text', tags: 'text' }); // For search
+PostSchema.virtual('comment_count').get(function () {
+  return this.comments.length;
+});
 
-module.exports = mongoose.model('Post', postSchema);
+module.exports = mongoose.model('Post', PostSchema);

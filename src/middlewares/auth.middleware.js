@@ -1,51 +1,76 @@
 const jwt = require('jsonwebtoken');
 const ApiError = require('../utils/ApiError');
-const User = require('../models/User');
 
 /**
- * Auth Middleware - Protects routes (User must be logged in)
+ * 1. STRICT PROTECTION MIDDLEWARE
+ * Used for routes that REQUIRE a user to be logged in (e.g., Creating a Post, Following)
  */
-const auth = async (req, res, next) => {
+const protect = async (req, res, next) => {
   try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
+    let token;
+
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+      token = req.headers.authorization.split(' ')[1];
+    }
 
     if (!token) {
-      throw new ApiError(401, 'Access denied. No token provided.');
+      throw new ApiError(401, 'Not authorized to access this route');
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    // Verify token
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_fallback_jwt_secret_key');
     
-    const user = await User.findById(decoded.id).select('-password');
-    if (!user) {
-      throw new ApiError(401, 'User not found');
-    }
-
-    req.user = user;     // Attach user to request object
+    // Attach decoded user data (id, email, etc.) to request
+    req.user = decoded;
     next();
-  } catch (error) {
-    next(new ApiError(401, 'Invalid or expired token'));
+  } catch (err) {
+    if (err.name === 'JsonWebTokenError') {
+      return next(new ApiError(401, 'Invalid secure token'));
+    }
+    if (err.name === 'TokenExpiredError') {
+      return next(new ApiError(401, 'Your session has expired, please log in again'));
+    }
+    next(err);
   }
 };
 
 /**
- * Optional Auth Middleware - Allows both logged-in and guest users
- * Useful for public feeds where logged-in users see extra info
+ * 2. OPTIONAL PROTECTION MIDDLEWARE
+ * Used for routes accessible by BOTH logged-in and guest users (e.g., Getting Posts)
+ * If a vald token exists, it attaches the user to req.user. If no token exists, it cleanly passes through.
  */
-const optionalAuth = async (req, res, next) => {
+const optionalProtect = async (req, res, next) => {
   try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
-    if (!token) return next();
+    let token;
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user = await User.findById(decoded.id).select('-password');
-    
-    if (user) {
-      req.user = user;
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+      token = req.headers.authorization.split(' ')[1];
     }
-  } catch (error) {
-    // Do nothing - allow guest access
+
+    // If there's no token at all, they are a guest user. Let them through safely.
+    if (!token) {
+      return next();
+    }
+
+    // If a token was provided, verify it properly
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_fallback_jwt_secret_key');
+    
+    // Attach the user so your controllers can filter or show drafts if needed
+    req.user = decoded;
+    next();
+  } catch (err) {
+    // If the token is broken or expired, reject the request instead of failing silently
+    if (err.name === 'JsonWebTokenError') {
+      return next(new ApiError(401, 'Provided authentication token is corrupted'));
+    }
+    if (err.name === 'TokenExpiredError') {
+      return next(new ApiError(401, 'Your session has expired, please log in again to view this content'));
+    }
+    next(err);
   }
-  next();
 };
 
-module.exports = { auth, optionalAuth };
+module.exports = { 
+  protect, 
+  optionalProtect 
+};
